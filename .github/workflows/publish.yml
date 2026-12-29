@@ -1,7 +1,10 @@
 name: publish
 
-# Só à mão: quem decide quando uma versão vai para os aparelhos é o dono.
+# O repositório do app grava em `published` o commit que passou na CI. À mão, vai ao ar a ponta da main.
 on:
+  push:
+    branches: [main]
+    paths: [published]
   workflow_dispatch:
 
 permissions:
@@ -19,10 +22,26 @@ jobs:
       # Ações presas ao commit: uma tag pode mudar de conteúdo depois.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: site
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           repository: xandfcosta/open-financial
           ref: main
+          path: app
+          # Inteiro, para saber se o commit pedido é da main.
+          fetch-depth: 0
           persist-credentials: false
+      - name: Ir ao commit pedido
+        if: github.event_name == 'push'
+        working-directory: app
+        run: |
+          commit=$(cat ../site/published)
+          [[ "$commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+          git merge-base --is-ancestor "$commit" HEAD
+          git checkout --quiet --detach "$commit"
       - name: Conferir se a CI passou neste commit
+        working-directory: app
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -31,20 +50,24 @@ jobs:
           echo "verify em $commit: $result"
           test "$result" = success
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       - run: pnpm install --frozen-lockfile
+        working-directory: app
       - run: pnpm build
+        working-directory: app
         env:
           # Público: identifica o app no login do Google.
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
       # Uma rota do app aberta antes de ele se instalar precisa chegar à página que o instala.
-      - run: cp dist/index.html dist/404.html
+      - run: cp app/dist/index.html app/dist/404.html
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: dist
+          path: app/dist
 
   deploy:
     needs: build
